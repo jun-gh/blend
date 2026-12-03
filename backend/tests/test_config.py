@@ -6,6 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.config import format_model_name, settings
+from app.core.database import normalize_database_url
 from app.main import app
 
 
@@ -20,6 +21,25 @@ def test_format_model_name():
     assert format_model_name("gemini-2.0-flash") == "Gemini 2.0 Flash"
     assert format_model_name("models/gemini-1.5-flash-8b") == "Gemini 1.5 Flash 8B"
     assert format_model_name("") == "Unknown Model"
+
+
+def test_normalize_database_url():
+    assert (
+        normalize_database_url("postgres://user:pass@host/db?sslmode=require&channel_binding=require")
+        == "postgresql+asyncpg://user:pass@host/db?ssl=require"
+    )
+    assert (
+        normalize_database_url("postgresql://user:pass@host:5432/blend?sslmode=require")
+        == "postgresql+asyncpg://user:pass@host:5432/blend?ssl=require"
+    )
+    assert (
+        normalize_database_url("postgresql+asyncpg://user:pass@localhost:5432/blend")
+        == "postgresql+asyncpg://user:pass@localhost:5432/blend"
+    )
+    assert (
+        normalize_database_url("sqlite+aiosqlite:///./test.db")
+        == "sqlite+aiosqlite:///./test.db"
+    )
 
 
 @pytest.mark.anyio

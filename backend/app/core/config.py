@@ -38,7 +38,7 @@ def format_model_name(model_id: str) -> str:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(_ROOT_ENV, ".env", "../.env", _BACKEND_ENV, "infra/app.env"),
+        env_file=(_ROOT_ENV, ".env", "../.env", _BACKEND_ENV),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

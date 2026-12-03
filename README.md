@@ -23,7 +23,7 @@ Live: **https://blend-jmco.vercel.app**
   - [MCP Server](#mcp-server-for-claude-desktop--cursor)
 - [Running Tests](#running-tests)
 - [Production Deployment](#production-deployment)
-  - [Azure Container Apps](#azure-container-apps-via-github-actions)
+  - [Backend — Render](#backend--render)
   - [Frontend — Vercel](#frontend--vercel)
 - [Production Database — Neon Postgres + pgvector](#production-database--neon-postgres--pgvector)
 - [Key Concepts for Learning](#key-concepts-for-learning)
@@ -85,14 +85,13 @@ score(d) = dense_weight / (k + dense_rank)
 
 | Layer          | Local Dev                    | Production                      |
 |----------------|------------------------------|---------------------------------|
-| **Backend**    | FastAPI + Uvicorn            | Azure Container Apps (scale-to-zero) |
+| **Backend**    | FastAPI + Uvicorn            | Render (Docker Web Service)     |
 | **Database**   | PostgreSQL + pgvector (Docker)| Neon Serverless Postgres + pgvector |
-| **Embeddings** | Gemini `text-embedding-004`  | Gemini `text-embedding-004`     |
-| **Generation** | Gemini `gemini-2.0-flash`    | Gemini `gemini-2.0-flash`       |
+| **Embeddings** | Gemini `gemini-embedding-2`  | Gemini `gemini-embedding-2`     |
+| **Generation** | Gemini `gemini-3.1-flash-lite` | Gemini `gemini-3.1-flash-lite` |
 | **Frontend**   | React 18 + Vite + Tailwind   | Vercel                          |
-| **Registry**   | —                            | GitHub Container Registry (GHCR) |
-| **IaC**        | —                            | Azure Bicep                     |
-| **CI/CD**      | —                            | GitHub Actions + OIDC (no stored cloud secrets) |
+| **IaC**        | —                            | Render Blueprint (`render.yaml`) |
+| **CI/CD**      | —                            | GitHub Actions (Lint, Test & Render Deploy Hook) |
 
 ---
 
@@ -103,7 +102,7 @@ blend/
 ├── .github/
 │   └── workflows/
 │       ├── pr-checks.yml        # Lint, type-check, test on every PR
-│       └── deploy-azure.yml     # Build → GHCR → Azure Container Apps
+│       └── deploy-render.yml    # Lint, test & trigger Render deploy on main
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # FastAPI app entry-point & lifespan
@@ -153,14 +152,7 @@ blend/
 │   ├── tailwind.config.js
 │   ├── postcss.config.js
 │   └── vite.config.js
-├── infra/
-│   ├── app.env                  # Synced non-secret app configuration
-│   ├── main.bicep               # Root Bicep template
-│   └── modules/
-│       ├── container-app.bicep  # Azure Container App + scaling rules
-│       └── container-registry.bicep  # Optional ACR module
-├── scripts/
-│   └── sync_env.py              # Syncs root .env settings to Bicep & infra/app.env
+├── render.yaml                  # Render Blueprint (Docker Web Service & env defaults)
 ├── .env.example                 # Unified root environment template (Repo, Backend, Frontend)
 ├── docker-compose.yml           # Local multi-container setup (Postgres + Backend + Frontend)
 └── README.md
@@ -299,26 +291,22 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 
 ## Production Deployment
 
-### Azure Container Apps (via GitHub Actions)
+### Backend — Render
 
-1. **Fork** this repository.
-2. **Configure GitHub repository secrets**:
-   - `AZURE_CLIENT_ID` — Service principal client ID (OIDC federated credential)
-   - `AZURE_TENANT_ID` — Azure AD tenant ID  
-   - `AZURE_SUBSCRIPTION_ID` — Azure subscription ID
-   - `GEMINI_API_KEY` — Your Gemini API key
-   - `DATABASE_URL` — Neon Postgres connection string
-3. **Configure OIDC** in Azure: create a federated identity credential on your service principal for `repo:YOUR_ORG/blend:ref:refs/heads/main`.
-4. **Push to `main`** — the `deploy-azure.yml` workflow will:
-   - Build and push the Docker image to GHCR
-   - Log into Azure via OIDC (no stored cloud secrets!)
-   - Deploy the Bicep template to create/update the Container App
+1. **Fork or connect** this repository in the [Render Dashboard](https://dashboard.render.com).
+2. Click **New** → **Blueprint** and select this repository (`render.yaml` configures the Docker Web Service in the `singapore` region with `/health/` checks).
+3. Configure the required secret environment variables in Render:
+   - `GEMINI_API_KEY` — Your Google Gemini API key
+   - `DATABASE_URL` — Neon Postgres connection string (`postgresql+asyncpg://...` or standard `postgresql://...`, auto-normalized at startup)
+   - `CORS_ORIGINS` — Your production frontend URL (e.g., `https://blend-jmco.vercel.app`)
+   - `SITE_PASSWORD` — *(Optional)* Leave blank for open demo access
+4. **Optional CI-gated Deploys**: To deploy only after GitHub Actions lint & test checks pass, set `autoDeploy: false` in `render.yaml` and add your service's **Deploy Hook URL** as `RENDER_DEPLOY_HOOK_URL` in GitHub Repository Secrets.
 
 ### Frontend — Vercel
 
 1. Connect the repo in the [Vercel dashboard](https://vercel.com).
 2. Set **Root Directory** to `frontend`.
-3. Add environment variable: `VITE_API_URL=https://your-container-app.azurecontainerapps.io`
+3. Add environment variable: `VITE_API_URL=https://blend-api.onrender.com` (replace with your Render service URL).
 4. Deploy.
 
 ---
@@ -383,31 +371,6 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 - **Anonymous Sessions**: Users only see, query, and manage documents uploaded within their active browser session without needing user logins.
 - **Quota & Protection**: Each session is limited to a maximum of 10 documents (`MAX_DOCUMENTS_PER_SESSION`, configurable in `.env`). The UI displays real-time quota usage and provides a 1-click **Start New Session** reset.
 - **Automatic Expiry & Pruning**: Documents and their derived chunks automatically expire after 7 days (`SESSION_EXPIRY_DAYS`, configurable in `.env`), with automatic database pruning of expired documents and chunk records.
-
-### Syncing Local .env to Production Bicep
-When deploying via GitHub Actions, Azure Container Apps provisions the container with settings declared in `infra/main.bicep`. To ensure your custom models, search weights, and site password from your local `.env` are permanently preserved across future deployments without getting overwritten, run:
-
-```bash
-python3 scripts/sync_env.py
-# or from the frontend directory:
-npm run sync-env
-```
-
-This reads non-secret settings from root `.env`, updates `infra/app.env`, and syncs default parameters across `infra/main.bicep` and `infra/modules/container-app.bicep`.
-
-**Variables synced:**
-- `GEMINI_CHAT_MODEL`
-- `GEMINI_EMBED_MODEL`
-- `EMBEDDING_DIMENSIONS`
-- `DENSE_WEIGHT`
-- `SPARSE_WEIGHT`
-- `TOP_K_RETRIEVAL`
-- `TOP_K_CONTEXT`
-- `SITE_PASSWORD`
-- `SESSION_EXPIRY_DAYS`
-- `MAX_DOCUMENTS_PER_SESSION`
-
-*(Sensitive credentials like `GEMINI_API_KEY` and `DATABASE_URL` remain strictly secured in GitHub Secrets and are never synced to git).*
 
 ### MCP Integration
 The MCP server exposes `blend_search` as a tool that any MCP-compatible AI client can call directly, enabling AI assistants to query your private knowledge base without any custom plugin code.
