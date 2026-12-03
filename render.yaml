@@ -1,0 +1,56 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Blend Backend – Render Blueprint (Docker Web Service)
+# Docs: https://docs.render.com/blueprint-spec
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  - type: web
+    name: blend-api
+    runtime: docker
+    region: singapore
+    plan: free
+    branch: main
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health/
+    autoDeploy: true
+    envVars:
+      # ── Secrets (configure values in the Render Dashboard) ────────────────
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SITE_PASSWORD
+        sync: false
+
+      # ── Application & CORS ────────────────────────────────────────────────
+      - key: DEBUG
+        value: "false"
+      - key: CORS_ORIGINS
+        value: "https://blend-jmco.vercel.app"
+      - key: UVICORN_WORKERS
+        value: "1"
+
+      # ── Gemini Models & Embeddings ────────────────────────────────────────
+      - key: GEMINI_CHAT_MODEL
+        value: "models/gemini-3.1-flash-lite"
+      - key: GEMINI_EMBED_MODEL
+        value: "models/gemini-embedding-2"
+      - key: EMBEDDING_DIMENSIONS
+        value: "3072"
+
+      # ── Hybrid Search & Retrieval ─────────────────────────────────────────
+      - key: DENSE_WEIGHT
+        value: "0.6"
+      - key: SPARSE_WEIGHT
+        value: "0.4"
+      - key: TOP_K_RETRIEVAL
+        value: "10"
+      - key: TOP_K_CONTEXT
+        value: "5"
+
+      # ── Session Quotas & Expiry ───────────────────────────────────────────
+      - key: SESSION_EXPIRY_DAYS
+        value: "7"
+      - key: MAX_DOCUMENTS_PER_SESSION
+        value: "10"
