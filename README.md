@@ -88,7 +88,7 @@ score(d) = dense_weight / (k + dense_rank)
 | **Backend**    | FastAPI + Uvicorn            | Render (Docker Web Service)     |
 | **Database**   | PostgreSQL + pgvector (Docker)| Neon Serverless Postgres + pgvector |
 | **Embeddings** | Gemini `gemini-embedding-2`  | Gemini `gemini-embedding-2`     |
-| **Generation** | Gemini `gemini-3.1-flash-lite` | Gemini `gemini-3.1-flash-lite` |
+| **Generation** | Gemini `gemini-3.5-flash-lite` | Gemini `gemini-3.5-flash-lite` |
 | **Frontend**   | React 18 + Vite + Tailwind   | Vercel                          |
 | **IaC**        | —                            | Render Blueprint (`render.yaml`) |
 | **CI/CD**      | —                            | GitHub Actions (Lint, Test & Render Deploy Hook) |
@@ -294,7 +294,7 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 ### Backend — Render
 
 1. **Fork or connect** this repository in the [Render Dashboard](https://dashboard.render.com).
-2. Click **New** → **Blueprint** and select this repository (`render.yaml` configures the Docker Web Service in the `singapore` region with `/health/` checks).
+2. Click **New** → **Blueprint** (or **New** → **Web Service** with Docker, Root Directory `backend`, Region `Oregon (US West)`) and select this repository (`render.yaml` configures the Docker Web Service in the `oregon` US West region for Google Gemini API availability with `/health/` checks).
 3. Configure the required secret environment variables in Render:
    - `GEMINI_API_KEY` — Your Google Gemini API key
    - `DATABASE_URL` — Neon Postgres connection string (`postgresql+asyncpg://...` or standard `postgresql://...`, auto-normalized at startup)

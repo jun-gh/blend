@@ -25,6 +25,12 @@ from app.services.intent import (
     is_conversational_query,
     is_no_context_answer,
 )
+from app.services.rag_pipeline import (
+    FAIL_CLOSED_ANSWER,
+    RAGState,
+    decide_to_generate,
+    grade_state,
+)
 
 log = logging.getLogger(__name__)
 
@@ -76,8 +82,29 @@ async def query_knowledge_base(
         )
         retrieval_ms = (time.perf_counter() - t0) * 1000
 
-    # 4. LLM generation with retrieved context and Output Policy Shield
-    context = results[: settings.top_k_context]
+    # 4. Stateful Document Relevance Grading & Fail-Closed Routing
+    rag_state: RAGState = {
+        "question": payload.query,
+        "sanitized_question": sanitized_query,
+        "is_conversational": is_conversational,
+        "retrieved_documents": results,
+        "retrieval_ms": retrieval_ms,
+    }
+    rag_state = grade_state(rag_state, min_similarity=settings.similarity_threshold)
+    context = rag_state.get("graded_documents", [])
+
+    if decide_to_generate(rag_state) == "fallback":
+        return QueryResponse(
+            answer=FAIL_CLOSED_ANSWER,
+            sources=[],
+            query=payload.query,
+            model=settings.gemini_chat_model,
+            model_name=settings.chat_model_display_name,
+            retrieval_ms=round(retrieval_ms, 2),
+            generation_ms=0.0,
+        )
+
+    # 5. LLM generation with graded context and Output Policy Shield
     t1 = time.perf_counter()
     try:
         answer = await generate_answer(
@@ -171,10 +198,39 @@ async def query_knowledge_base_stream(
         )
         retrieval_ms = (time.perf_counter() - t0) * 1000
 
-    context = results[: settings.top_k_context]
+    # 4. Stateful Document Relevance Grading & Fail-Closed Routing
+    rag_state: RAGState = {
+        "question": payload.query,
+        "sanitized_question": sanitized_query,
+        "is_conversational": is_conversational,
+        "retrieved_documents": results,
+        "retrieval_ms": retrieval_ms,
+    }
+    rag_state = grade_state(rag_state, min_similarity=settings.similarity_threshold)
+    context = rag_state.get("graded_documents", [])
+    should_fallback = decide_to_generate(rag_state) == "fallback"
 
     async def event_generator():
-        # Event 1: Instant Source Hydration (immediate emit before generation)
+        if should_fallback:
+            empty_meta = {
+                "sources": [],
+                "retrieval_ms": round(retrieval_ms, 2),
+                "model": settings.gemini_chat_model,
+                "model_name": settings.chat_model_display_name,
+            }
+            yield f"event: sources\ndata: {json.dumps(empty_meta)}\n\n"
+            yield f"event: delta\ndata: {json.dumps({'text': FAIL_CLOSED_ANSWER})}\n\n"
+            total_ms = (time.perf_counter() - t0) * 1000
+            done_payload = {
+                "generation_ms": 0.0,
+                "total_ms": round(total_ms, 2),
+                "clear_sources": True,
+                "sources": [],
+            }
+            yield f"event: done\ndata: {json.dumps(done_payload)}\n\n"
+            return
+
+        # Event 1: Instant Source Hydration (from graded context only)
         sources_payload = [
             {
                 "chunk_id": r.chunk_id,
@@ -183,7 +239,7 @@ async def query_knowledge_base_stream(
                 "content": r.content,
                 "score": round(r.similarity if r.similarity > 0 else r.score, 4),
             }
-            for r in results
+            for r in context
         ]
         sources_meta = {
             "sources": sources_payload,

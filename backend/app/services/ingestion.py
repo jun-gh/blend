@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.orm import Chunk, Document
 from app.models.schemas import DocumentCreate
-from app.services.chunker import chunk_text
+from app.services.chunker import chunk_document
 from app.services.embedding import embed_texts
 
 log = logging.getLogger(__name__)
@@ -38,37 +38,38 @@ async def ingest_document(
     session.add(doc)
     await session.flush()  # obtain doc.id without committing yet
 
-    # 2. Normalize and Chunk text
+    # 2. Normalize and recursively chunk text with SHA-256 deduplication
     from app.services.extractor import clean_extracted_text
 
     content_to_chunk = clean_extracted_text(payload.content)
-    chunks_text: list[str] = chunk_text(content_to_chunk)
-    if not chunks_text:
+    pieces = chunk_document(content_to_chunk, source_id=str(doc.id))
+    if not pieces:
         log.warning("Document '%s' produced no chunks.", payload.title)
         await session.commit()
         return doc
 
     log.info(
-        "Ingesting doc id=%d title='%s' -> %d chunks.",
+        "Ingesting doc id=%d title='%s' -> %d deduplicated chunks.",
         doc.id,
         payload.title,
-        len(chunks_text),
+        len(pieces),
     )
 
-    # 3. Embed chunks in batch
+    # 3. Embed chunks with document title context for cross-document accuracy
+    embed_inputs = [f"Document: {payload.title}\n\n{piece.content}" for piece in pieces]
     try:
-        vectors = await embed_texts(chunks_text, task_type="retrieval_document")
+        vectors = await embed_texts(embed_inputs, task_type="retrieval_document")
     except Exception as exc:  # noqa: BLE001
         log.warning(
-            "Embedding generation failed (%s). Generating fallback zeros/mock vectors.",
+            "Embedding generation failed (%s). Generating fallback zero vectors.",
             exc,
         )
-        vectors = [[0.0] * 768 for _ in chunks_text]
+        vectors = [[0.0] * settings.embedding_dimensions for _ in pieces]
 
     # 4. Persist chunks
     chunk_objs: list[Chunk] = []
-    for idx, (content, vector) in enumerate(zip(chunks_text, vectors, strict=False)):
-        c = Chunk(document_id=doc.id, chunk_index=idx, content=content)
+    for piece, vector in zip(pieces, vectors, strict=False):
+        c = Chunk(document_id=doc.id, chunk_index=piece.chunk_index, content=piece.content)
         c.set_embedding(vector)
         session.add(c)
         chunk_objs.append(c)

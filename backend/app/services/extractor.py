@@ -25,17 +25,13 @@ def clean_extracted_text(text: str) -> str:
     # 2. Blank lines with whitespace -> clean newline
     text = re.sub(r"^[ \t]+$", "", text, flags=re.MULTILINE)
 
-    # 3. Collapse pathological PDF word-per-line breaks:
-    # E.g., 'word\n \nword' or 'word\n\nword' when neither is a bullet or heading
-    text = re.sub(r"(\S)[ \t]*\n[ \t]*\n[ \t]*(\S)", r"\1 \2", text)
+    # 3. Heal mid-sentence single line wraps while preserving headings, bullets & paragraphs
+    text = re.sub(r"(?<=[a-zA-Z0-9,;])\n(?=[a-z0-9(])", " ", text)
 
-    # 4. Clean single linebreaks inside mid-sentence lines
-    text = re.sub(r"(?<=[a-zA-Z0-9,;/|])\n(?=[a-zA-Z0-9(|/])", r" ", text)
-
-    # 5. Collapse multiple horizontal spaces/tabs
+    # 4. Collapse multiple horizontal spaces/tabs
     text = re.sub(r"[ \t]+", " ", text)
 
-    # 6. Normalize paragraph breaks (max 2 consecutive newlines)
+    # 5. Normalize paragraph breaks (max 2 consecutive newlines)
     text = re.sub(r"\n{3,}", "\n\n", text)
 
     return text.strip()
