@@ -283,6 +283,27 @@ def is_header_or_contact_query(query: str) -> bool:
     return any(phrase in q_low for phrase in identity_terms)
 
 
+def extract_meaningful_tokens(query: str) -> list[str]:
+    """Extract normalized non-stopword tokens (including years/numbers) from *query*."""
+    raw_tokens = [w for w in re.findall(r"[a-zA-Z0-9_\-\@\.]+", query.lower()) if len(w) > 1]
+    meaningful = [t for t in raw_tokens if t not in STOP_WORDS]
+    return list(dict.fromkeys(meaningful or raw_tokens))
+
+
+def build_postgres_tsquery(query: str) -> str:
+    """Build a safe PostgreSQL tsquery string using stemmed OR terms."""
+    tokens = extract_meaningful_tokens(query)
+    safe_terms: list[str] = []
+    for token in tokens:
+        # Keep only alphanumeric word characters for safe PostgreSQL to_tsquery lexemes
+        parts = re.findall(r"[a-z0-9]+", token.lower())
+        for part in parts:
+            if len(part) > 1 and part not in STOP_WORDS:
+                safe_terms.append(part)
+    unique = list(dict.fromkeys(safe_terms))
+    return " | ".join(unique)
+
+
 def build_fts_query(query: str) -> str:
     """Preprocess query into an effective FTS5 BM25 query."""
     raw_tokens = [w for w in re.findall(r"[a-zA-Z0-9_\-\@\.]+", query.lower()) if len(w) > 1]
@@ -595,7 +616,98 @@ async def _sparse_search(
             log.warning("FTS search failed: %s", exc)
             await session.rollback()
 
-    # Fallback / PostgreSQL search using word boundaries with meaningful tokens
+    # PostgreSQL Full-Text Search (tsvector + ts_rank_cd with title Weight A, content Weight B)
+    if dialect_name == "postgresql":
+        ts_query = build_postgres_tsquery(query)
+        if ts_query:
+            pg_where = (
+                "(to_tsvector('english', coalesce(d.title, '') || ' ' || c.content) "
+                "@@ to_tsquery('english', :ts_query)) AND d.created_at >= :cutoff"
+            )
+            pg_params: dict = {"ts_query": ts_query, "k": top_k, "cutoff": cutoff}
+            if session_id:
+                pg_where += " AND d.session_id = :session_id"
+                pg_params["session_id"] = session_id
+            try:
+                rows = await session.execute(
+                    text(
+                        f"""
+                        SELECT c.id, c.document_id, c.content, d.title,
+                               ts_rank_cd(
+                                   setweight(to_tsvector('english', coalesce(d.title, '')), 'A') ||
+                                   setweight(to_tsvector('english', c.content), 'B'),
+                                   to_tsquery('english', :ts_query)
+                               ) AS fts_score
+                        FROM chunks c
+                        JOIN documents d ON d.id = c.document_id
+                        WHERE {pg_where}
+                        ORDER BY fts_score DESC
+                        LIMIT :k
+                        """
+                    ),
+                    pg_params,
+                )
+                pg_results = [
+                    {
+                        "chunk_id": row.id,
+                        "document_id": row.document_id,
+                        "document_title": row.title,
+                        "content": row.content,
+                        "score": float(row.fts_score),
+                    }
+                    for row in rows
+                ]
+                if pg_results:
+                    return pg_results
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Postgres FTS search failed, falling back to regex: %s", exc)
+                await session.rollback()
+
+        # Exact/symbol fallback in PostgreSQL (e.g., emails, codes, non-English tokens)
+        raw_tokens = [t for t in extract_meaningful_tokens(query) if len(t) > 1]
+        if not raw_tokens:
+            raw_tokens = [query.strip()]
+        safe_words = [re.escape(w) for w in raw_tokens if w]
+        if safe_words:
+            regex_pattern = r"\m(" + "|".join(safe_words) + r")\M"
+            where_sql = "(c.content ~* :pattern OR d.title ~* :pattern) AND d.created_at >= :cutoff"
+            params = {"pattern": regex_pattern, "k": top_k * 3, "cutoff": cutoff}
+            if session_id:
+                where_sql += " AND d.session_id = :session_id"
+                params["session_id"] = session_id
+            try:
+                rows = await session.execute(
+                    text(
+                        f"""
+                        SELECT c.id, c.document_id, c.content, d.title
+                        FROM chunks c
+                        JOIN documents d ON d.id = c.document_id
+                        WHERE {where_sql}
+                        LIMIT :k
+                        """
+                    ),
+                    params,
+                )
+                scored_rows = []
+                for row in rows:
+                    haystack = f"{row.title} {row.content}".lower()
+                    matched_count = sum(1 for tok in raw_tokens if tok in haystack)
+                    scored_rows.append(
+                        {
+                            "chunk_id": row.id,
+                            "document_id": row.document_id,
+                            "document_title": row.title,
+                            "content": row.content,
+                            "score": float(matched_count),
+                        }
+                    )
+                scored_rows.sort(key=lambda x: x["score"], reverse=True)
+                return scored_rows[:top_k]
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Postgres regex search failed: %s", exc)
+                await session.rollback()
+
+    # Fallback tokens for SQLite LIKE
     raw_tokens = [
         w
         for w in re.findall(r"[a-zA-Z0-9_\-\@\.]+", query.lower())
@@ -603,43 +715,6 @@ async def _sparse_search(
     ]
     if not raw_tokens:
         raw_tokens = [query.strip()]
-
-    if dialect_name == "postgresql":
-        # In PostgreSQL, match whole words via regex word boundaries (\m and \M)
-        # Prevents substrings like 'deliveries' from matching 'live'
-        safe_words = [re.escape(w) for w in raw_tokens if w]
-        regex_pattern = r"\m(" + "|".join(safe_words) + r")\M"
-        where_sql = "c.content ~* :pattern AND d.created_at >= :cutoff"
-        params = {"pattern": regex_pattern, "k": top_k, "cutoff": cutoff}
-        if session_id:
-            where_sql += " AND d.session_id = :session_id"
-            params["session_id"] = session_id
-        try:
-            rows = await session.execute(
-                text(
-                    f"""
-                    SELECT c.id, c.document_id, c.content, d.title, 1.0 AS score
-                    FROM chunks c
-                    JOIN documents d ON d.id = c.document_id
-                    WHERE {where_sql}
-                    LIMIT :k
-                    """
-                ),
-                params,
-            )
-            return [
-                {
-                    "chunk_id": row.id,
-                    "document_id": row.document_id,
-                    "document_title": row.title,
-                    "content": row.content,
-                    "score": float(row.score),
-                }
-                for row in rows
-            ]
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Postgres regex search failed: %s", exc)
-            await session.rollback()
 
     # SQLite fallback LIKE
     like_clauses = [f"c.content LIKE :q_{idx}" for idx in range(len(raw_tokens))]
@@ -735,25 +810,29 @@ def _rrf_merge(
     ranked = sorted(registry.values(), key=lambda r: r.score, reverse=True)
     candidates = ranked[:top_k]
 
-    # Calculate highest semantic similarity and highest fusion score among candidates
+    # Calibrated relevance pruning using semantic similarity & hybrid corroboration
+    # (avoids pruning strong dense chunks due to k=60 RRF score compression)
     top_sim = max((c.similarity for c in candidates), default=0.0)
     sim_cutoff = max(min_similarity, top_sim * relative_threshold)
-    top_score = candidates[0].score if candidates else 0.0
-    score_cutoff = top_score * relative_threshold
 
     filtered: list[SearchResult] = []
-    for c in candidates:
-        is_score_qualified = c.score >= score_cutoff
-        is_strong_dense = c.similarity >= sim_cutoff
-        is_hybrid_corroborated = c.sparse_rank > 0 and c.dense_rank > 0
-        is_top_sparse = c.sparse_rank == 1 and (
-            c.similarity >= (min_similarity * 0.80) or c.similarity == 0.0
-        )
-
-        # A candidate is included only if it is within relative score distance of top score
-        # and has semantic or hybrid verification
-        if is_score_qualified and (is_strong_dense or is_hybrid_corroborated or is_top_sparse):
-            filtered.append(c)
+    if top_sim > 0.0:
+        hybrid_sim_floor = max(min_similarity, top_sim * 0.72)
+        for c in candidates:
+            is_strong_dense = c.similarity >= sim_cutoff
+            is_hybrid_corroborated = (
+                c.sparse_rank > 0 and c.dense_rank > 0 and c.similarity >= hybrid_sim_floor
+            )
+            is_top_sparse_anchor = c.sparse_rank == 1 and (
+                c.similarity >= (min_similarity * 0.75) or c.similarity == 0.0
+            )
+            if is_strong_dense or is_hybrid_corroborated or is_top_sparse_anchor:
+                filtered.append(c)
+    else:
+        # Sparse-only retrieval (e.g. exact keyword/code match without dense hits)
+        for c in candidates[: min(top_k, 3)]:
+            if c.sparse_rank > 0:
+                filtered.append(c)
 
     # If all candidates missed cutoff but candidates exist with similarity >= min_similarity
     # or top sparse match, preserve only the single best match
