@@ -123,6 +123,16 @@ def raise_clean_gemini_error(
             detail="Invalid or unauthorized Gemini API key. Please check your GEMINI_API_KEY.",
         )
 
+    if "location is not supported" in lower_msg:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Google Gemini API is not available in the backend server's hosting region "
+                "(User location is not supported). Deploy the backend in a supported region "
+                "(e.g., US Oregon)."
+            ),
+        )
+
     if any(k in lower_msg for k in ("not found", "is not supported")):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

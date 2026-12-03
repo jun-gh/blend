@@ -80,6 +80,16 @@ def test_raise_clean_gemini_error_auth():
     assert "Invalid or unauthorized Gemini API key" in exc_info.value.detail
 
 
+def test_raise_clean_gemini_error_location_not_supported():
+    with pytest.raises(HTTPException) as exc_info:
+        raise_clean_gemini_error(
+            Exception("400 User location is not supported for the API use."),
+            model_name="models/gemini-3.5-flash-lite",
+        )
+    assert exc_info.value.status_code == 403
+    assert "hosting region" in exc_info.value.detail
+
+
 def test_raise_clean_gemini_error_not_found():
     with pytest.raises(HTTPException) as exc_info:
         raise_clean_gemini_error(
