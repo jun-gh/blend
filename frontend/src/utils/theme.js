@@ -1,6 +1,6 @@
 /**
  * Theme management utility for Blend.
- * Supports 'dark' and 'light' themes with 'dark' as default.
+ * Supports 'light' and 'dark' themes with 'light' as default.
  */
 
 const THEME_KEY = 'blend_theme'
@@ -14,7 +14,7 @@ export function getTheme() {
   } catch {
     // LocalStorage unavailable
   }
-  return 'dark'
+  return 'light'
 }
 
 export function applyTheme(theme) {
