@@ -104,7 +104,7 @@ export default function LockScreen({ onUnlock }) {
         </form>
 
         <p className="text-center text-xs text-gray-400 dark:text-gray-600 mt-6">
-          Blend Hybrid Search RAG · v0.1.0
+          Blend Knowledge Base Search · v0.1.0
         </p>
       </div>
     </div>

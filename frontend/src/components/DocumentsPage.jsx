@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { getSessionId, resetSession } from '../utils/session.js'
-import ThemeToggle from './ThemeToggle.jsx'
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
 
@@ -392,17 +391,6 @@ export default function DocumentsPage() {
               {total} document{total !== 1 ? 's' : ''}
             </span>
           </h1>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={fetchDocs}
-              className="text-xs text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200 transition-colors px-2.5 py-1.5 rounded-lg bg-white hover:bg-gray-100 dark:bg-gray-800 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700 shadow-sm"
-            >
-              ↺ Refresh
-            </button>
-            <div className="hidden md:flex items-center">
-              <ThemeToggle />
-            </div>
-          </div>
         </div>
 
         {loading ? (

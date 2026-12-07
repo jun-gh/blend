@@ -1,8 +1,8 @@
-# Blend — Hybrid Search RAG Pipeline
+# Blend — Knowledge Base Search
 
-> A full-stack Retrieval-Augmented Generation system that combines **dense vector search** (semantic similarity) with **sparse keyword/FTS search** (BM25) to achieve superior retrieval quality over either technique alone.
+> A full-stack enterprise Retrieval-Augmented Generation platform that combines **dense vector search** (semantic similarity) with **sparse keyword/FTS search** (BM25 / PostgreSQL `ts_rank_cd`) to deliver accurate, strictly grounded answers over private knowledge bases.
 
-Built for learning and mastery of modern RAG architectures, hybrid retrieval strategies, and cloud-native deployment patterns.
+Engineered for enterprise production deployments requiring high-precision hybrid retrieval, fail-closed factual grounding, defense-in-depth security guardrails, and cloud-native scalability.
 
 Live: **https://blend-jmco.vercel.app**
 
@@ -26,7 +26,7 @@ Live: **https://blend-jmco.vercel.app**
   - [Backend — Render](#backend--render)
   - [Frontend — Vercel](#frontend--vercel)
 - [Production Database — Neon Postgres + pgvector](#production-database--neon-postgres--pgvector)
-- [Key Concepts for Learning](#key-concepts-for-learning)
+- [Engineering Highlights](#engineering-highlights)
 - [License & Commercial Inquiries](#license--commercial-inquiries)
 
 ---
@@ -327,7 +327,7 @@ pytest tests/ -v --cov=app --cov-report=term-missing
 
 ---
 
-## Key Concepts for Learning
+## Engineering Highlights
 
 ### Hybrid Search (Dense + Sparse)
 - **Dense retrieval**: Embeds query and documents into high-dimensional vectors. Captures semantic meaning even without keyword overlap.
