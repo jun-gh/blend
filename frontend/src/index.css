@@ -33,6 +33,64 @@
   }
 }
 
+/* ── Floating Chat Top-Layer Popover Dialog ──────────────────────── */
+.floating-chat-dialog:is(:popover-open, .\:popover-open) {
+  display: flex;
+  overscroll-behavior: contain;
+}
+
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+/* ── Accessible Floating Chat Switch (native switch + cross-browser fallback) ── */
+.chat-mode-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 2.25rem;
+  height: 1.25rem;
+  border-radius: 9999px;
+  background-color: #cbd5e1;
+  accent-color: #4f46e5;
+  cursor: pointer;
+  margin: 0;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease;
+}
+
+.dark .chat-mode-switch {
+  background-color: #374151;
+}
+
+.chat-mode-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 0.2s ease;
+}
+
+.chat-mode-switch:checked {
+  background-color: #4f46e5;
+}
+
+.chat-mode-switch:checked::before {
+  transform: translateX(1rem);
+}
+
+.chat-mode-switch:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
 /* ── Reduced motion ──────────────────────────────────────────────── */
 @property --animation-reduced {
   syntax: "*";

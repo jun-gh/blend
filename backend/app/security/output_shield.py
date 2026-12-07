@@ -51,7 +51,7 @@ def shield_output(
         log.warning("Output Policy Shield detected system prompt leakage. Sanitizing response.")
         # Neutralize any leaked system rules
         sanitized_answer = (
-            "I am Blend, your hybrid search research assistant. "
+            "I am Blend, your enterprise knowledge base assistant. "
             "I provide grounded answers strictly based on your documents."
         )
         return sanitized_answer

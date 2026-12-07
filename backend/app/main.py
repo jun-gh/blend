@@ -20,7 +20,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="Hybrid Search RAG Pipeline – dense vector + sparse FTS retrieval.",
+    description="Enterprise Knowledge Base Search – hybrid dense vector + sparse FTS retrieval.",
     lifespan=lifespan,
 )
 
